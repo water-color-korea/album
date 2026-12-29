@@ -1,0 +1,10 @@
+{
+  "name": "여행 사진첩",
+  "folder": "C:\\mydream\\album",
+  "command": "npm start",
+  "url": "https://album.go-on.kr",
+  "health_url": "http://localhost:4870/healthz",
+  "port": 4870,
+  "install_command": "npm install --omit=dev --no-audit --no-fund",
+  "git": true
+}

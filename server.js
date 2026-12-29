@@ -44,8 +44,8 @@ function count(req, res, page) {
   q('INSERT INTO pageviews VALUES(?,?,1) ON CONFLICT(day,page) DO UPDATE SET n=n+1').run(day, page);
 }
 const page = (file, name) => (req, res) => { if (name) count(req, res, name); res.set('Cache-Control', 'no-cache').sendFile(path.join(PUB, file)); };
-app.get('/', (req, res) => auth.has(req, 'user') ? page('index.html', '앨범 목록')(req, res) : page('login.html', '들어가기')(req, res));
-app.get('/a/:id', (req, res) => auth.has(req, 'user') ? page('index.html', '앨범 정리')(req, res) : res.redirect('/'));
+app.get('/', page('index.html', '앨범 목록'));
+app.get('/a/:id', page('index.html', '앨범 정리'));
 app.get('/admin', page('admin.html'));
 
 const statics = { maxAge: '30d' };
@@ -56,21 +56,21 @@ app.use('/vendor/heic', express.static(path.join(__dirname, 'node_modules/heic-t
 app.use('/s', express.static(PUB, { index: false, setHeaders: (r) => r.set('Cache-Control', 'no-cache') }));
 
 const json = express.json({ limit: '200kb' });
-// ── 로그인 ──
+// ── 관리자 로그인 (어르신 화면은 비밀번호 없이 열림) ──
 app.post('/api/login', json, (req, res) => {
-  const role = req.body?.admin ? 'admin' : 'user';
+  const role = 'admin';
   const lock = auth.lockedFor(req, role);
   if (lock) return bad(res, `여러 번 틀려서 잠시 잠겼어요. ${lock}분 뒤에 다시 해 주세요.`, 429);
   const pw = String(req.body?.pw ?? '').slice(0, 100);
-  const ok = role === 'admin' ? auth.same(pw, cfg.ADMIN_PASSWORD) : auth.checkPin(pw);
+  const ok = auth.same(pw, cfg.ADMIN_PASSWORD);
   if (!ok) {
     const left = auth.fail(req, role);
-    return bad(res, left ? `번호가 맞지 않아요. ${left}번 더 해 볼 수 있어요.` : '여러 번 틀려서 10분 동안 잠겼어요.', 401);
+    return bad(res, left ? `비밀번호가 맞지 않아요. ${left}번 더 해 볼 수 있어요.` : '여러 번 틀려서 10분 동안 잠겼어요.', 401);
   }
   auth.clear(req, role); auth.login(req, res, role);
   res.json({ ok: true });
 });
-app.post('/api/logout', (req, res) => { auth.setCookie(req, res, 'al_user', '', 0); auth.setCookie(req, res, 'al_admin', '', 0); res.json({ ok: true }); });
+app.post('/api/logout', (req, res) => { auth.setCookie(req, res, 'al_admin', '', 0); res.json({ ok: true }); });
 
 // ── 관리자 ──
 const admin = express.Router();
@@ -93,16 +93,10 @@ admin.get('/stats', (req, res) => {
     jobs: q('SELECT j.id,j.title,j.status,j.progress,j.error,j.seconds,j.bytes,j.created_at FROM jobs j ORDER BY created_at DESC LIMIT 20').all(),
   });
 });
-admin.post('/pin', json, (req, res) => {
-  const pin = String(req.body?.pin ?? '');
-  if (!/^\d{6}$/.test(pin)) return bad(res, '숫자 6자리로 정해 주세요.');
-  auth.setPin(pin); res.json({ ok: true });
-});
 app.use('/api/admin', admin);
 
-// ── 여기부터 로그인한 사람만 ──
+// ── 앨범 (누구나) ──
 const api = express.Router();
-api.use((req, res, next) => auth.has(req, 'user') ? next() : bad(res, '다시 들어와 주세요.', 401));
 
 const album = (i) => q('SELECT * FROM albums WHERE id=? AND deleted_at IS NULL').get(i);
 api.param('album', (req, res, next, v) => (req.album = album(v)) ? next() : bad(res, '앨범을 찾을 수 없어요.', 404));
@@ -310,4 +304,4 @@ function cleanup() {
 cleanup(); setInterval(cleanup, 6 * 36e5).unref();
 render.tick(); // 재시작 전에 만들던 영상 이어서 만들기
 
-app.listen(cfg.PORT, () => console.log(`[여행 사진첩] http://localhost:${cfg.PORT}  (관리자: /admin, 번호와 비밀번호는 .env 파일)`));
+app.listen(cfg.PORT, () => console.log(`[여행 사진첩] http://localhost:${cfg.PORT}  (관리자: /admin, 비밀번호는 .env 파일)`));

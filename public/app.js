@@ -27,7 +27,7 @@ async function home() {
   document.title = '여행 사진첩';
   const { albums, deleted } = await api('GET', '/albums');
   root.replaceChildren(h('main.home', {},
-    h('header.hometop', {}, h('h1', {}, '여행 사진첩'), h('button.btn', { onclick: async () => { await api('POST', '/logout'); location.href = '/'; } }, '나가기')),
+    h('header.hometop', {}, h('h1', {}, '여행 사진첩')),
     h('div.albums', {},
       h('button.newalbum', { onclick: newAlbum }, h('span.plus', { 'aria-hidden': 'true' }, '+'), '새 여행 앨범 만들기'),
       albums.map((a) => h('div.album', {},

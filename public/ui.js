@@ -18,7 +18,6 @@ export async function api(method, url, body, isRaw) {
     r = await fetch(`/api${url}`, { method, headers: body ? { 'Content-Type': isRaw ? 'application/octet-stream' : 'application/json' } : {}, body: isRaw ? body : body && JSON.stringify(body) });
   } catch { throw new Error('인터넷이나 서버 연결이 끊겼어요. 잠시 뒤 다시 해 주세요.'); }
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401 && !url.startsWith('/login') && !url.startsWith('/admin')) { location.href = '/'; throw new Error('다시 들어와 주세요.'); }
   if (!r.ok) throw Object.assign(new Error(j.error || '잘 안 됐어요. 다시 해 주세요.'), { status: r.status });
   return j;
 }

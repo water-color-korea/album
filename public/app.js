@@ -1,12 +1,14 @@
 import { h, api, toast, oops, modal, ask, mb, mmss } from './ui.js';
 import * as S from './slides.js';
-import { readPhoto, rotated } from './import.js';
+import { readPhoto, rotated, decode } from './import.js';
+import * as L from './local.js';
 
 const root = document.getElementById('app');
 const KIND = { place: '장소', time: '시간', theme: '테마' };
 const HINT = { place: '예: 제주 성산일출봉', time: '예: 첫째 날 아침', theme: '예: 맛있었던 음식' };
-let A = null, sel = new Set(), tab = 'sort', poll = null, audio = null, uploading = false, rendering = false;
+let A = null, sel = new Set(), tab = 'sort', poll = null, audio = null, uploading = 0, hideUsed = false, last = null, rendering = false;
 const thumb = (p) => `/api/photos/${p.id}/thumb?v=${p.v}`;
+const used = (p) => A.photos.some((q) => q.src === p.key);
 const inCh = (c) => A.photos.filter((p) => p.chapter_id === c);
 window.addEventListener('beforeunload', (e) => { if (uploading || rendering) e.preventDefault(); });
 window.addEventListener('popstate', () => route());
@@ -49,7 +51,7 @@ async function newAlbum() {
 
 // ───────── 앨범 안 ─────────
 function draw() {
-  const y = scrollY, ty = document.querySelector('.tray .grid')?.scrollTop || 0;
+  const y = scrollY, ty = document.querySelector('.tray')?.scrollTop || 0;
   document.title = `${A.title} - 여행 사진첩`;
   const T = (id, label) => h('button.tab', { 'aria-current': tab === id ? 'page' : null, onclick: () => { if (rendering) return toast('장면을 만드는 중이에요.'); tab = id; clearInterval(poll); stopMusic(); sel.clear(); draw(); scrollTo(0, 0); } }, label);
   root.replaceChildren(
@@ -57,7 +59,7 @@ function draw() {
       h('button.title', { onclick: renameAlbum, title: '이름 고치기' }, h('strong', {}, A.title), h('span', {}, '이름 고치기')),
       h('nav', {}, T('sort', '1. 사진 정리하기'), T('video', '2. 영상 만들기'))),
     tab === 'sort' ? sortView() : videoView());
-  scrollTo(0, y); const g = document.querySelector('.tray .grid'); if (g) g.scrollTop = ty;
+  scrollTo(0, y); const g = document.querySelector('.tray'); if (g) g.scrollTop = ty;
   bar();
 }
 async function renameAlbum() {
@@ -70,14 +72,67 @@ function sortView() {
   const loose = inCh(null);
   return h('main.sort', {},
     h('section.tray', dropTo(null),
-      h('div.trayhead', {}, h('h2', {}, `아직 안 넣은 사진 ${loose.length}장`), h('button.btn.main', { onclick: () => pick(null) }, '사진 가져오기')),
-      loose.length ? [h('p.help', {}, '사진을 누르면 골라져요. 고른 다음 아래에서 넣을 묶음을 누르세요.'), h('div.grid', {}, loose.map(cell))]
-        : h('p.empty', {}, A.photos.length ? '모든 사진을 묶음에 넣었어요.' : '먼저 [사진 가져오기]를 눌러 컴퓨터에 있는 사진을 골라 주세요. 여러 장을 한꺼번에 골라도 돼요.'),
+      h('div.trayhead', {}, h('h2', {}, '내 컴퓨터 사진'), h('button.btn.main', { onclick: () => openFolder() }, L.photos.length ? '다른 폴더 열기' : '내 사진 폴더 열기')),
+      L.photos.length ? localList() : h('div.start', {},
+        h('p', {}, '사진이 들어 있는 폴더를 열면 여기에 펼쳐져요. 보기만 하는 것이고, 묶음에 넣은 사진만 올라가요.'),
+        last ? h('button.btn', { onclick: () => openFolder(last) }, `지난번 폴더 다시 열기 (${last.name})`) : null,
+        h('button.link', { onclick: pickLocal }, '폴더 말고 사진을 골라서 펼치기')),
+      loose.length ? h('div.loose', {}, h('h2', {}, `묶음에서 뺀 사진 ${loose.length}장`), h('div.grid', {}, loose.map(cell))) : null,
       A.trash.length ? h('details.trash', {}, h('summary', {}, `지운 사진 (${A.trash.length})`), h('p.help', {}, '누르면 되살아나요. 30일이 지나면 완전히 없어져요.'),
         h('div.grid.mini', {}, A.trash.map((p) => h('button', { 'aria-label': '이 사진 되살리기', onclick: () => restore([p.id]) }, h('img', { src: thumb(p), alt: '', loading: 'lazy' }))))) : null),
     h('section.chapters', {},
       A.chapters.map(chapterView),
-      h('button.newchapter', { onclick: () => editChapter() }, '+ 새 묶음 만들기', h('small', {}, '장소, 시간, 테마 중 마음에 드는 것으로 나누세요'))));
+      h('button.newchapter', { onclick: () => editChapter(), ...dropNew() }, '+ 새 묶음 만들기', h('small', {}, '장소, 시간, 테마 중 마음에 드는 것으로 나누세요'))));
+}
+function localList() {
+  const n = L.photos.filter(used).length, list = hideUsed ? L.photos.filter((p) => !used(p)) : L.photos;
+  return [h('p.help', {}, `${L.folder ? `${L.folder} · ` : ''}${L.photos.length}장 중 ${n}장 넣음. 사진을 오른쪽 묶음으로 끌어다 놓거나, 눌러서 고르세요.`),
+    h('label.check', {}, h('input', { type: 'checkbox', checked: hideUsed, onchange: (e) => { hideUsed = e.target.checked; draw(); } }), h('span', {}, '아직 안 넣은 사진만 보기')),
+    list.length ? h('div.grid', {}, list.map(localCell)) : h('p.empty', {}, '모두 넣었어요.')];
+}
+function localCell(p) {
+  const img = h('img', { alt: '', draggable: false }), on = used(p); L.paint(img, p);
+  return h('div.cell.mine', { class: [sel.has(p.id) && 'on', on && 'used', p.broken && 'broken'].filter(Boolean).join(' '), dataset: { id: p.id }, draggable: !on, ondragstart: (e) => dragStart(e, p) },
+    h('button.pic', { 'aria-pressed': String(sel.has(p.id)), 'aria-label': `${on ? '이미 넣은 사진' : '사진 고르기'} ${p.name}`, onclick: () => { if (on) return toast('이미 묶음에 넣은 사진이에요.'); sel.has(p.id) ? sel.delete(p.id) : sel.add(p.id); mark(); } }, img,
+      on ? h('span.done', {}, '넣음') : h('span.check', { 'aria-hidden': 'true' }, '✓')),
+    h('button.big', { onclick: () => localViewer(p) }, '크게 보기'));
+}
+function dragStart(e, p) {
+  if (!sel.has(p.id)) { sel.clear(); sel.add(p.id); }
+  e.dataTransfer.setData('text/x-photo', '1'); e.dataTransfer.effectAllowed = 'move';
+  setTimeout(mark);
+}
+async function openFolder(again) {
+  const label = h('strong', {}, '폴더를 살펴보는 중'), box = h('div.working', { role: 'status' }, h('div', {}, label, h('p', {}, '서버에 올리는 것이 아니에요.')));
+  try {
+    const n = await L.openFolder(again, (k) => { if (!box.isConnected) document.body.append(box); label.textContent = `사진 ${k}장 찾음`; });
+    box.remove(); if (n === null) return;
+    L.lastFolder().then((x) => { last = x; });
+    sel.clear(); draw(); toast(n ? `사진 ${n}장을 펼쳤어요. 아직 올리지는 않았어요.` : '이 폴더에는 사진이 없어요. 다른 폴더를 열어 보세요.');
+  } catch (e) { box.remove(); console.error(e); toast('폴더를 열지 못했어요. 다시 골라 주세요.'); }
+}
+function pickLocal() { const f = h('input', { type: 'file', multiple: true, accept: 'image/*,.heic,.heif', onchange: () => { L.addFiles([...f.files]); draw(); } }); f.click(); }
+// 컴퓨터 사진 크게 보면서 바로 묶음에 넣기
+function localViewer(p) {
+  const list = hideUsed ? L.photos.filter((x) => !used(x)) : L.photos; let i = list.indexOf(p), url = null, turn = 0, busy = false;
+  const img = h('img', { alt: '' }), info = h('p.help'), tags = h('div.targets');
+  const show = async () => {
+    const q = list[i], my = ++turn; prev.disabled = i === 0; next.disabled = i === list.length - 1; img.src = q.url || '';
+    info.textContent = `${i + 1} / ${list.length} · ${q.name}`;
+    tags.replaceChildren(...(used(q) ? [h('p.warn', {}, '이미 묶음에 넣은 사진이에요.')] : [...A.chapters.map((c) => h(`button.tag.${c.kind}`, { onclick: () => put(c.id) }, h('small', {}, KIND[c.kind]), h('strong', {}, c.title))), h('button.btn', { onclick: async () => { const c = await editChapter(); if (c) put(c.id); } }, '+ 새 묶음에 넣기')]));
+    try {
+      let b = q.file;
+      if (/\.hei[cf]$/i.test(q.name)) { const m = await decode(q.file), c = document.createElement('canvas'); c.width = m.width; c.height = m.height; c.getContext('2d').drawImage(m, 0, 0); m.close?.(); b = await new Promise((r) => c.toBlob(r, 'image/jpeg', .9)); }
+      if (my !== turn) return; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(b); img.src = url;
+    } catch { if (my === turn) info.textContent += ' · 이 사진은 열 수 없어요.'; }
+  };
+  const step = (d) => { if (list[i + d]) { i += d; show(); } };
+  const put = async (ch) => { if (busy) return; busy = true; const q = list[i]; tags.replaceChildren(h('p', {}, '넣는 중이에요.')); const got = await upload([q.file], ch); busy = false; if (got.length && list[i] === q && i < list.length - 1) i++; show(); };
+  const prev = h('button.btn', { onclick: () => step(-1) }, '← 앞 사진'), next = h('button.btn', { onclick: () => step(1) }, '다음 사진 →');
+  const d = h('dialog.viewer', { 'aria-label': '내 컴퓨터 사진 크게 보기', onclose: () => { turn++; if (url) URL.revokeObjectURL(url); d.remove(); draw(); } },
+    h('div.stage', {}, img), h('aside', {}, h('button.btn.main', { onclick: () => d.close() }, '다 됐어요 (닫기)'), info, h('div.row', {}, prev, next), h('h2', {}, '어디에 넣을까요?'), tags));
+  d.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); });
+  document.body.append(d); show(); d.showModal();
 }
 function chapterView(c, i) {
   const ps = inCh(c.id), auto = c.kind !== 'theme' && !c.date_text && S.rangeText(ps);
@@ -95,7 +150,7 @@ function chapterView(c, i) {
 }
 function cell(p) {
   const el = h('div.cell', { class: sel.has(p.id) ? 'on' : '', dataset: { id: p.id }, draggable: true,
-    ondragstart: (e) => { if (!sel.has(p.id)) { sel.clear(); sel.add(p.id); mark(); } e.dataTransfer.setData('text/x-photo', '1'); e.dataTransfer.effectAllowed = 'move'; },
+    ondragstart: (e) => dragStart(e, p),
     ondragover: (e) => { if (e.dataTransfer.types.includes('text/x-photo')) { e.preventDefault(); el.classList.add('before'); } },
     ondragleave: () => el.classList.remove('before'),
     ondrop: (e) => { if (!e.dataTransfer.types.includes('text/x-photo')) return; e.preventDefault(); e.stopPropagation(); move(p.chapter_id, p.id); } },
@@ -112,25 +167,37 @@ function dropTo(ch) {
   return {
     ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
     ondragleave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove('over'); },
-    ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); if (e.dataTransfer.files.length) upload([...e.dataTransfer.files], ch); else if (sel.size) move(ch); },
+    ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); if (e.dataTransfer.types.includes('text/x-photo')) { if (sel.size) move(ch); }
+      else if (e.dataTransfer.files.length) { const fs = [...e.dataTransfer.files]; if (ch) upload(fs, ch); else { L.addFiles(fs); draw(); } } },
   };
+}
+// 빈 '새 묶음 만들기' 위에 놓으면 이름을 정하고 바로 넣기
+function dropNew() {
+  const d = dropTo(null);
+  return { ...d, ondrop: async (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); const fs = [...e.dataTransfer.files], ours = e.dataTransfer.types.includes('text/x-photo'), c = await editChapter(); if (!c) return; if (ours) move(c.id); else if (fs.length) upload(fs, c.id); } };
 }
 // 고른 사진이 있을 때 아래에 나오는 큰 막대
 function bar() {
   document.querySelector('.bar')?.remove();
   document.body.classList.toggle('hasbar', !!sel.size && tab === 'sort');
   if (!sel.size || tab !== 'sort' || !A) return;
-  const all = [...sel].map((i) => A.photos.find((p) => p.id === i)).filter(Boolean);
-  const from = all.every((p) => p.chapter_id === all[0].chapter_id) ? all[0].chapter_id : undefined;
+  const all = [...sel].map((i) => A.photos.find((p) => p.id === i)).filter(Boolean), mine = all.length < sel.size; // mine: 컴퓨터 사진이 섞임
+  const from = !mine && all.every((p) => p.chapter_id === all[0].chapter_id) ? all[0].chapter_id : undefined;
   document.body.append(h('div.bar', {}, h('strong', {}, `${sel.size}장 골랐어요. 어디에 넣을까요?`),
-    h('div.targets', {}, A.chapters.filter((c) => c.id !== from).map((c) => h(`button.tag.${c.kind}`, { onclick: () => move(c.id) }, h('small', {}, KIND[c.kind]), h('strong', {}, c.title))),
+    h('div.targets', {}, A.chapters.filter((c) => c.id !== from).map((c) => h(`button.tag.${c.kind}`, { ...dropTo(c.id), onclick: () => move(c.id) }, h('small', {}, KIND[c.kind]), h('strong', {}, c.title))),
       h('button.btn.main', { onclick: async () => { const c = await editChapter(); if (c) move(c.id); } }, '+ 새 묶음에 넣기')),
     h('div.row', {},
-      from !== null ? h('button.btn', { onclick: () => move(null) }, '묶음에서 빼기') : null,
+      from !== null && !mine ? h('button.btn', { onclick: () => move(null) }, '묶음에서 빼기') : null,
       h('button.btn', { onclick: () => { sel.clear(); mark(); } }, '고르기 취소'),
-      h('button.btn.danger', { onclick: () => remove([...sel]) }, '지우기'))));
+      mine ? null : h('button.btn.danger', { onclick: () => remove([...sel]) }, '지우기'))));
 }
 async function move(ch, before) {
+  const mine = L.photos.filter((p) => sel.has(p.id));
+  if (mine.length) {
+    if (ch) { mine.forEach((p) => sel.delete(p.id)); if (!sel.size) { sel.clear(); mark(); } await upload(mine.map((p) => p.file), ch, before); }
+    else { sel.clear(); mark(); }
+    if (!sel.size) return;
+  }
   const ids = A.photos.filter((p) => sel.has(p.id)).map((p) => p.id);
   if (!ids.length || ids.includes(before)) { document.querySelectorAll('.before').forEach((e) => e.classList.remove('before')); return; }
   const old = A.photos.map((p) => ({ ...p }));
@@ -207,39 +274,51 @@ function viewer(p) {
 
 // 사진 가져오기
 function pick(ch) { const f = h('input', { type: 'file', multiple: true, accept: 'image/*,.heic,.heif', onchange: () => upload([...f.files], ch) }); f.click(); }
-async function upload(files, ch) {
-  files = files.filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i.test(f.name));
-  if (!files.length) return toast('사진 파일이 없어요. 사진을 골라 주세요.');
-  if (uploading) return toast('지금 가져오는 중이에요. 끝난 뒤에 더 넣어 주세요.');
-  uploading = true;
-  const album = A, seen = new Set(A.photos.map((p) => [p.name, p.taken_at, p.w, p.h].join('|'))), failed = [];
-  let n = 0, dup = 0, added = 0, next = 0, stop = false;
+let chain = Promise.resolve();
+function upload(files, ch, before) { // 연달아 끌어다 놓아도 차례로 올린다. 새로 올라간 사진들을 돌려줌
+  const album = A; uploading++;
+  const job = chain.then(() => send(files, ch, before, album)).catch((e) => { oops(e); return []; }).finally(() => { uploading--; });
+  chain = job; return job;
+}
+async function send(files, ch, before, album) {
+  files = files.filter(L.isPhoto);
+  if (!files.length) { toast('사진 파일이 없어요. 사진을 골라 주세요.'); return []; }
+  const old = new Set(album.photos.flatMap((p) => [p.src || '-', [p.name, p.taken_at, p.w, p.h].join('|')])), failed = [];
+  let n = 0, dup = 0, next = 0, stop = false;
   const label = h('strong'), m = h('progress', { max: files.length, value: 0 });
-  const box = h('div.working', { role: 'status' }, h('div', {}, label, m, h('p', {}, '이 창을 닫지 마세요.'), h('button.btn', { onclick: () => { stop = true; } }, '그만 가져오기')));
-  const tickUi = () => { label.textContent = `사진 가져오는 중  ${n} / ${files.length}장`; m.value = n; };
-  tickUi(); document.body.append(box);
+  const box = h('div.working', { role: 'status' }, h('div', {}, label, m, h('p', {}, '이 창을 닫지 마세요.'), h('button.btn', { onclick: () => { stop = true; } }, '그만 넣기')));
+  const tickUi = () => { label.textContent = `사진 넣는 중  ${n} / ${files.length}장`; m.value = n; };
+  tickUi(); if (files.length > 3) document.body.append(box); else toast('사진을 넣는 중이에요.');
   const got = [];
   const worker = async () => {
     while (next < files.length && !stop) {
-      const k = next++, f = files[k];
+      const k = next++, f = files[k], src = L.srcKey(f);
       try {
-        const r = await readPhoto(f), key = [f.name.trim().slice(0, 120), r.taken, r.w, r.h].join('|');
-        if (seen.has(key)) dup++;
+        if (old.has(src)) dup++;
         else {
-          seen.add(key);
-          got[k] = await api('POST', `/albums/${album.id}/photos?${new URLSearchParams({ w: r.w, h: r.h, taken: r.taken || '', name: f.name, chapter: ch || '' })}`, r.body, true); added++;
+          old.add(src);
+          const r = await readPhoto(f), key = [f.name.trim().slice(0, 120), r.taken, r.w, r.h].join('|');
+          if (old.has(key)) dup++;
+          else { old.add(key); got[k] = await api('POST', `/albums/${album.id}/photos?${new URLSearchParams({ w: r.w, h: r.h, taken: r.taken || '', name: f.name, chapter: ch || '', src })}`, r.body, true); }
         }
       } catch (e) { console.error(f.name, e); failed.push(f.name); }
       n++; tickUi();
     }
   };
   await Promise.all([worker(), worker(), worker()]);
-  A.photos.push(...got.filter(Boolean)); // 고른 순서대로
-  if (added) await arrange(ch, inCh(ch).map((p) => p.id)).catch(() => {});
-  uploading = false; box.remove(); draw();
-  const parts = [`${added}장 가져왔어요.`, dup && `이미 있는 ${dup}장은 건너뛰었어요.`].filter(Boolean).join(' ');
-  if (failed.length) modal('못 가져온 사진이 있어요', h('div', {}, h('p', {}, `${parts} 아래 ${failed.length}장은 읽지 못했어요.`), h('ul', {}, failed.slice(0, 20).map((x) => h('li', {}, x)))), [['알겠어요', true]]);
-  else toast(parts);
+  const added = got.filter(Boolean), ids = added.map((p) => p.id); // 고른 순서대로
+  album.photos.push(...added); box.remove();
+  if (A !== album) return added;
+  if (added.length) {
+    const list = inCh(ch).map((p) => p.id).filter((x) => !ids.includes(x)), at = list.indexOf(before);
+    list.splice(at < 0 ? list.length : at, 0, ...ids); await arrange(ch, list).catch(() => {});
+  }
+  if (tab === 'sort' && !document.querySelector('dialog[open]')) draw();
+  const name = A.chapters.find((c) => c.id === ch)?.title;
+  const parts = [added.length ? `${name ? `${name}에 ` : ''}${added.length}장 넣었어요.` : '', dup && `이미 있는 ${dup}장은 건너뛰었어요.`].filter(Boolean).join(' ');
+  if (failed.length) modal('못 넣은 사진이 있어요', h('div', {}, h('p', {}, `${parts} 아래 ${failed.length}장은 넣지 못했어요.`), h('ul', {}, failed.slice(0, 20).map((x) => h('li', {}, x)))), [['알겠어요', true]]);
+  else toast(parts || '그만뒀어요.', added.length && !document.querySelector('dialog[open]') ? () => remove(ids) : null);
+  return added;
 }
 
 // ───────── 영상 만들기 ─────────
@@ -291,7 +370,7 @@ function videoView() {
   const make = h('button.btn.main.huge', { onclick: () => makeVideo(make, (l) => { drawJobs(l); watch(); jbox.scrollIntoView({ block: 'center' }); }) }, '영상 만들기');
   const view = h('main', {}, h('div.video', {},
     h('section.preview', {}, cv, h('div.row.mid', {}, h('button.btn', { onclick: () => step(-1) }, '← 앞 장면'), count, h('button.btn', { onclick: () => step(1) }, '다음 장면 →'), h('button.btn', { onclick: () => show(slides) }, '여기서 바로 틀어보기')),
-      len, loose ? h('p.warn', {}, `묶음에 안 넣은 사진 ${loose}장은 영상에 나오지 않아요.`) : null, make),
+      len, loose ? h('p.warn', {}, `묶음에서 뺀 사진 ${loose}장은 영상에 나오지 않아요.`) : null, make),
     h('section.options', {},
       h('h2', {}, '디자인'), radio('theme', S.THEMES.map((t) => ({ v: t.id, t: t.name, d: t.desc })), 'themes'),
       h('h2', {}, '배경음악'), mbox,
@@ -351,4 +430,4 @@ async function show(slides) {
   };
   step();
 }
-route();
+L.lastFolder().then((x) => { last = x; }).finally(route);

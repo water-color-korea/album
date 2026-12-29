@@ -126,7 +126,7 @@ api.get('/albums/:album', (req, res) => {
   res.json({
     ...a, settings: JSON.parse(a.settings),
     chapters: q('SELECT id,kind,title,date_text FROM chapters WHERE album_id=? ORDER BY pos').all(a.id),
-    photos: q('SELECT id,chapter_id,note,taken_at,name,w,h,v FROM photos WHERE album_id=? AND deleted_at IS NULL ORDER BY pos,created_at').all(a.id),
+    photos: q('SELECT id,chapter_id,note,taken_at,name,w,h,v,src FROM photos WHERE album_id=? AND deleted_at IS NULL ORDER BY pos,created_at').all(a.id),
     trash: q('SELECT id,v FROM photos WHERE album_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC').all(a.id),
     jobs: jobs(a.id),
   });
@@ -192,9 +192,9 @@ api.post('/albums/:album/photos', raw, (req, res) => {
   const ch = q('SELECT id FROM chapters WHERE id=? AND album_id=?').get(String(req.query.chapter || ''), req.album.id)?.id || null;
   const taken = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(req.query.taken || '') ? req.query.taken : null;
   const pos = q('SELECT COALESCE(MAX(pos),0)+1 n FROM photos WHERE album_id=? AND chapter_id IS ?').get(req.album.id, ch).n;
-  q('INSERT INTO photos(id,album_id,chapter_id,pos,taken_at,name,w,h,bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-    .run(pid, req.album.id, ch, pos, taken, str(req.query.name, 120), s.w, s.h, s.bytes, Date.now());
-  res.json({ id: pid, chapter_id: ch, note: '', taken_at: taken, name: str(req.query.name, 120), w: s.w, h: s.h, v: 1 });
+  q('INSERT INTO photos(id,album_id,chapter_id,pos,taken_at,name,w,h,bytes,created_at,src) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+    .run(pid, req.album.id, ch, pos, taken, str(req.query.name, 120), s.w, s.h, s.bytes, Date.now(), str(req.query.src, 200));
+  res.json({ src: str(req.query.src, 200), id: pid, chapter_id: ch, note: '', taken_at: taken, name: str(req.query.name, 120), w: s.w, h: s.h, v: 1 });
 });
 api.put('/photos/:photo', raw, (req, res) => { // 돌린 사진으로 바꾸기
   const s = savePhoto(req, res, req.photo.id); if (!s) return;

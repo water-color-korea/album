@@ -84,3 +84,6 @@ label.check{display:flex;gap:14px;align-items:center;cursor:pointer}.check input
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 body.hasbar .toast{bottom:190px}
 @media(max-width:980px){body.hasbar .toast{bottom:290px}}
+.start{display:grid;gap:12px;justify-items:start;padding:10px 0}.tray label.check{margin:8px 0 0;font-weight:400}.tray .check input{width:26px;height:26px}.loose{margin-top:24px;border-top:2px solid var(--line);padding-top:16px}
+.cell.mine{content-visibility:auto;contain-intrinsic-size:auto 200px}.cell.mine[draggable=true]{cursor:grab}.cell.mine .pic img{min-height:0}.cell.used .pic img{opacity:.35}.done{position:absolute;left:50%;top:50%;translate:-50% -50%;background:var(--ink);color:#fff;font-weight:700;padding:5px 14px;border-radius:6px}.cell.broken .pic::after{content:"열 수 없는 사진";position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:16px}
+.viewer .targets{max-height:none}.tag.over{filter:brightness(1.35);outline-offset:-5px}

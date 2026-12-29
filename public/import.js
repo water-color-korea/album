@@ -30,12 +30,18 @@ export function takenAt(buf, name) {
   const m = /((?:19|20)\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)[-_ T]?([0-2]\d)[-_.]?([0-5]\d)[-_.]?([0-5]\d)/.exec(name); // 20261003_101530.jpg
   return m && !/^kakaotalk/i.test(name) ? okDate(`${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6]}`) : null; // 카톡 이름의 날짜는 받은 날이라 쓰지 않음
 }
-export async function readPhoto(file) {
-  let bmp;
-  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch {
+export async function decode(file, opt) {
+  try { return await createImageBitmap(file, { imageOrientation: 'from-image', ...opt }); } catch {
     heic ||= import('/vendor/heic/heic-to.js');
-    bmp = await (await heic).heicTo({ blob: file, type: 'bitmap' });
+    return (await heic).heicTo({ blob: file, type: 'bitmap' });
   }
+}
+export async function thumbOf(file) { // 화면에만 쓰는 작은 그림
+  const bmp = await decode(file, { resizeWidth: 360, resizeQuality: 'medium' });
+  const r = await scale(bmp, 480, .8); bmp.close?.(); return r.b;
+}
+export async function readPhoto(file) {
+  const bmp = await decode(file);
   const taken = takenAt(await file.arrayBuffer(), file.name), out = await pack(bmp);
   bmp.close?.();
   return { ...out, taken };
